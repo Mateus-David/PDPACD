@@ -1,0 +1,58 @@
+VERSION ""
+
+
+NS_ :
+
+BS_:
+
+BU_: PDP Vector__XXX
+
+
+BO_ 800 SHUTDOWN_CMD: 1 Vector__XXX
+ SG_ ShutdownKey : 0|8@1+ (1,0) [0|255] "" PDP
+
+BO_ 801 PDP_ERROR: 4 PDP
+ SG_ ErrorMask : 0|16@1+ (1,0) [0|65535] "" Vector__XXX
+ SG_ FirstError : 16|8@1+ (1,0) [0|255] "" Vector__XXX
+ SG_ FaultState : 24|8@1+ (1,0) [0|255] "" Vector__XXX
+
+BO_ 802 PDP_STATE: 5 PDP
+ SG_ State : 0|8@1+ (1,0) [0|4] "" Vector__XXX
+ SG_ PreviousState : 8|8@1+ (1,0) [0|4] "" Vector__XXX
+ SG_ TimeInState : 16|16@1+ (0.1,0) [0|6553.5] "s" Vector__XXX
+ SG_ WaitingBmsImd : 32|1@1+ (1,0) [0|1] "" Vector__XXX
+ SG_ FaultOutputActive : 33|1@1+ (1,0) [0|1] "" Vector__XXX
+
+BO_ 803 PDP_INPUTS: 2 PDP
+ SG_ IMD_LED : 0|1@1+ (1,0) [0|1] "" Vector__XXX
+ SG_ BMS_LED : 1|1@1+ (1,0) [0|1] "" Vector__XXX
+ SG_ AIR_MINUS_AUX : 2|1@1+ (1,0) [0|1] "" Vector__XXX
+ SG_ AIR_PLUS_AUX : 3|1@1+ (1,0) [0|1] "" Vector__XXX
+ SG_ HV_ON : 4|1@1+ (1,0) [0|1] "" Vector__XXX
+ SG_ BUS_CHARGED : 5|1@1+ (1,0) [0|1] "" Vector__XXX
+ SG_ SAFETY_OK : 6|1@1+ (1,0) [0|1] "" Vector__XXX
+ SG_ DC_CONNECT : 7|1@1+ (1,0) [0|1] "" Vector__XXX
+ SG_ UC_FAULT : 8|1@1+ (1,0) [0|1] "" Vector__XXX
+ SG_ BUS_CHARGED_HIGH_LIMIT : 9|1@1+ (1,0) [0|1] "" Vector__XXX
+ SG_ BUS_CHARGED_LOW_LIMIT : 10|1@1+ (1,0) [0|1] "" Vector__XXX
+ SG_ AIR_MINUS_PLAUSIBLE : 11|1@1+ (1,0) [0|1] "" Vector__XXX
+ SG_ AIR_PLUS_PLAUSIBLE : 12|1@1+ (1,0) [0|1] "" Vector__XXX
+ SG_ CAN_SHUTDOWN_RECEIVED : 13|1@1+ (1,0) [0|1] "" Vector__XXX
+
+BO_ 804 PDP_ANALOG: 4 PDP
+ SG_ DC_BUS_REF : 0|16@1+ (1,0) [0|4095] "counts" Vector__XXX
+ SG_ BAT_SENSING : 16|16@1+ (1,0) [0|4095] "counts" Vector__XXX
+
+
+CM_ BU_ PDP "Placa de Pre-carga e Descarga (PDP 2027) - STM32G473, FDCAN2 500 kbit/s";
+CM_ BO_ 800 "Comando de shutdown para a PDP. Byte 0 deve ser 0xA5 (165). PROPOSTA.";
+CM_ BO_ 801 "Detalhamento de erros. 10 Hz e na entrada em ERROR.";
+CM_ SG_ 801 ErrorMask "Bit n = codigo de erro n+1 (ver FirstError).";
+CM_ SG_ 801 FaultState "Estado em que a falha ocorreu. 255 = sem falha.";
+CM_ BO_ 802 "Estado da maquina de estados. 10 Hz e a cada transicao.";
+CM_ BO_ 803 "Telemetria dos pinos. AUX no nivel eletrico: 0 = contatora fechada.";
+CM_ BO_ 804 "Leituras analogicas filtradas (contagens brutas do ADC, 8 bits hoje).";
+VAL_ 802 State 0 "SETUP" 1 "SAFETY_OFF" 2 "PRECHARGE" 3 "RUNNING" 4 "ERROR" ;
+VAL_ 802 PreviousState 0 "SETUP" 1 "SAFETY_OFF" 2 "PRECHARGE" 3 "RUNNING" 4 "ERROR" ;
+VAL_ 801 FaultState 0 "SETUP" 1 "SAFETY_OFF" 2 "PRECHARGE" 3 "RUNNING" 4 "ERROR" 255 "NONE" ;
+VAL_ 801 FirstError 0 "NONE" 1 "BAT_SENSING_LOW" 2 "DC_CONNECT_OFF" 3 "AIR_CLOSED_AT_SETUP" 4 "PLAUS_AIR_MINUS" 5 "PLAUS_AIR_PLUS" 6 "PRECHARGE_SLOW" 7 "PRECHARGE_TIMEOUT" 8 "CAN_SHUTDOWN" 9 "ADC_NOT_READY" 10 "INTERNAL" ;

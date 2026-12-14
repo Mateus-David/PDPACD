@@ -39,31 +39,6 @@ extern "C" {
 /* Exported types ------------------------------------------------------------*/
 /* USER CODE BEGIN ET */
 
-typedef struct {
-    volatile uint8_t safety_ok;
-    volatile uint8_t airPlus_state;
-    volatile uint8_t airMinus_state;
-    volatile uint8_t air_plausibility;
-    // volatile uint8_t bus_charged_high_limit;
-    // volatile uint8_t bus_charged_low_limit;
-    volatile uint8_t precharge_error;
-    volatile uint8_t dc_connect;
-    volatile uint8_t dc_bus_ref;
-    volatile uint8_t bat_sensing;
-    volatile uint8_t hv_on;
-    volatile uint8_t bus_charged;
-    volatile uint8_t imd_led;
-    volatile uint8_t bms_led;
-    volatile uint8_t uc_fault;
-} InputSignals;
-
-typedef struct {
-    uint16_t buf[2];
-    uint32_t sum;                        // 4095 * N estoura uint16_t para N > 16
-    uint8_t  idx;
-} MovAvg_t;
-
-
 /* USER CODE END ET */
 
 /* Exported constants --------------------------------------------------------*/
@@ -123,18 +98,7 @@ void Error_Handler(void);
 #define STATUS_LED_1_GPIO_Port GPIOA
 
 /* USER CODE BEGIN Private defines */
-
-#define BAT_SENSING_THRESHOLD 200
-#define MA_SHIFT   3
-#define MA_N       (1U << MA_SHIFT)
-#define OUT_SHIFT  (MA_SHIFT + 4)        // +4 para converter 12 -> 8 bits
-#define DEBUG_MODE 1
-
-
-#if DEBUG_MODE
-
-
-#endif
+/* Parâmetros da aplicação ficam em app_config.h. */
 /* USER CODE END Private defines */
 
 #ifdef __cplusplus

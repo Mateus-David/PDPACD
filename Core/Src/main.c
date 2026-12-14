@@ -14,16 +14,18 @@
   * If no LICENSE file comes with this software, it is provided AS-IS.
   *
   ******************************************************************************
-  /*
- * ! DEFINIÇÃO DOS TIMERS !
- *  TIMER 2 - 10s - CONTAGEM DE PRECARGA
- *  TIMER 3 - 5ms - CONTAGEM PARA VERIFICAR PLAUSIBILIDADE
- *  TIMER 6 - 2 kHz - ATIVAÇÃO DO ADC
- *  TIMER7 - 10Hz - ENVIO DE MSG CAN
- *
- *
- *
-
+  * Firmware da PDP 2027 (STM32G473CET6).
+  *
+  * Este arquivo é gerado pelo STM32CubeMX: a lógica da aplicação fica em
+  * App.c (chamada nos blocos USER CODE abaixo) para sobreviver à regeneração.
+  *
+  * Temporização (HCLK = 64 MHz):
+  *  SysTick - 1 kHz  - base de tempo do laço principal (HAL_GetTick)
+  *  TIM6    - 2 kHz  - gatilho (TRGO update) do ADC1: DC_BUS_REF e BAT_SENSING
+  *  TIM7    - 10 Hz  - envio das mensagens CAN periódicas
+  *  TIM2    - não utilizado (pré-carga agora é temporizada por software)
+  *  TIM3    - não utilizado (atraso de plausibilidade agora é por software)
+  ******************************************************************************
   */
 /* USER CODE END Header */
 /* Includes ------------------------------------------------------------------*/
@@ -31,8 +33,7 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-#include "State_Machine.h"
-#include "CAN.h"
+#include "App.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -63,12 +64,6 @@ TIM_HandleTypeDef htim7;
 
 /* USER CODE BEGIN PV */
 
-volatile InputSignals input_signals;
-volatile uint16_t adc_dma_buf[2];
-volatile MovAvg_t moving_average[2];
-volatile int flag = 0;
-State_t current_state = STATE_INIT;
-
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -87,20 +82,6 @@ static void MX_TIM3_Init(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
-
-int __io_putchar(int ch)
-{
-    HAL_UART_Transmit(&hlpuart1, (uint8_t *)&ch, 1, HAL_MAX_DELAY);
-    return ch;
-}
-
-
-void Adc_Start(void)
-{
-    HAL_ADCEx_Calibration_Start(&hadc1, ADC_SINGLE_ENDED);
-    HAL_ADC_Start_DMA(&hadc1, (uint32_t *)adc_dma_buf, 2);
-    HAL_TIM_Base_Start(&htim3);
-}
 
 /* USER CODE END 0 */
 
@@ -141,10 +122,9 @@ int main(void)
   MX_TIM2_Init();
   MX_TIM3_Init();
   /* USER CODE BEGIN 2 */
-  
 
-
-  
+  /* Inicializa entradas, máquina de estados, CAN, LEDs e debug. */
+  App_Init();
 
   /* USER CODE END 2 */
 
@@ -155,15 +135,7 @@ int main(void)
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
-	  if(flag){  //Flag resets at 1khz
-      flag=0;
-
-      run_machine();
-
-
-	  }
-
-
+    App_Loop();
   }
   /* USER CODE END 3 */
 }
@@ -248,7 +220,7 @@ static void MX_ADC1_Init(void)
   hadc1.Init.DiscontinuousConvMode = DISABLE;
   hadc1.Init.ExternalTrigConv = ADC_EXTERNALTRIG_T6_TRGO;
   hadc1.Init.ExternalTrigConvEdge = ADC_EXTERNALTRIGCONVEDGE_RISING;
-  hadc1.Init.DMAContinuousRequests = DISABLE;
+  hadc1.Init.DMAContinuousRequests = ENABLE;
   hadc1.Init.Overrun = ADC_OVR_DATA_PRESERVED;
   hadc1.Init.OversamplingMode = DISABLE;
   if (HAL_ADC_Init(&hadc1) != HAL_OK)
@@ -279,6 +251,7 @@ static void MX_ADC1_Init(void)
 
   /** Configure Regular Channel
   */
+  sConfig.Channel = ADC_CHANNEL_2;
   sConfig.Rank = ADC_REGULAR_RANK_2;
   if (HAL_ADC_ConfigChannel(&hadc1, &sConfig) != HAL_OK)
   {
@@ -309,7 +282,7 @@ static void MX_FDCAN2_Init(void)
   hfdcan2.Init.ClockDivider = FDCAN_CLOCK_DIV1;
   hfdcan2.Init.FrameFormat = FDCAN_FRAME_FD_NO_BRS;
   hfdcan2.Init.Mode = FDCAN_MODE_NORMAL;
-  hfdcan2.Init.AutoRetransmission = DISABLE;
+  hfdcan2.Init.AutoRetransmission = ENABLE;
   hfdcan2.Init.TransmitPause = DISABLE;
   hfdcan2.Init.ProtocolException = DISABLE;
   hfdcan2.Init.NominalPrescaler = 16;
@@ -320,7 +293,7 @@ static void MX_FDCAN2_Init(void)
   hfdcan2.Init.DataSyncJumpWidth = 1;
   hfdcan2.Init.DataTimeSeg1 = 1;
   hfdcan2.Init.DataTimeSeg2 = 1;
-  hfdcan2.Init.StdFiltersNbr = 0;
+  hfdcan2.Init.StdFiltersNbr = 1;
   hfdcan2.Init.ExtFiltersNbr = 0;
   hfdcan2.Init.TxFifoQueueMode = FDCAN_TX_FIFO_OPERATION;
   if (HAL_FDCAN_Init(&hfdcan2) != HAL_OK)
@@ -462,7 +435,7 @@ static void MX_TIM6_Init(void)
   {
     Error_Handler();
   }
-  sMasterConfig.MasterOutputTrigger = TIM_TRGO_RESET;
+  sMasterConfig.MasterOutputTrigger = TIM_TRGO_UPDATE;
   sMasterConfig.MasterSlaveMode = TIM_MASTERSLAVEMODE_DISABLE;
   if (HAL_TIMEx_MasterConfigSynchronization(&htim6, &sMasterConfig) != HAL_OK)
   {
@@ -632,7 +605,8 @@ static void MX_GPIO_Init(void)
 void Error_Handler(void)
 {
   /* USER CODE BEGIN Error_Handler_Debug */
-  /* User can add his own implementation to report the HAL error return state */
+  /* Falha de inicialização/HAL: abre o shutdown circuit e trava. */
+  App_ForceFaultOutput();
   __disable_irq();
   while (1)
   {
