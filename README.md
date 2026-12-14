@@ -281,32 +281,7 @@ A especificação tem alguns pontos ambíguos ou contraditórios. As escolhas ab
 6. **`BAT_SENSING > 0`** — mantido o limiar de 200 contagens do código original (`BAT_SENSING_THRESHOLD`), que precisa ser calibrado.
 
 ---
-
-## Correções em relação ao código original
-
-O primeiro commit do repositório preserva o código original. Problemas encontrados e corrigidos:
-
-| # | Problema | Efeito |
-| :---: | :--- | :--- |
-| 1 | `CAN.h/.c` usavam `hfdcan1`, mas a placa usa **FDCAN2** (PB12/PB13) | Não compilava |
-| 2 | `__io_putchar` usava `hlpuart1`, que não existe no `.ioc` | Não compilava |
-| 3 | `CAN.c` e `State_Machine.c` não estavam no `CMakeLists.txt` | Build CMake incompleto |
-| 4 | Os dois ranks do ADC estavam no **canal 1** | `BAT_SENSING` (PA1/IN2) nunca era lido |
-| 5 | TIM6 com `TRGO = RESET` e `Adc_Start()` nunca chamada (e iniciava o TIM3) | ADC nunca disparava |
-| 6 | DMA do ADC em modo normal e `DMAContinuousRequests = DISABLE` | Só uma conversão |
-| 7 | `MovAvg_t.buf[2]` com média de 8 amostras | **Estouro de buffer** (corrompia memória) |
-| 8 | Média dividia por 16 a mais (conversão 12→8 bits com ADC já em 8 bits) | Leituras 16× menores |
-| 9 | ISR do `BMS_LED` gravava em `imd_led` | Falha do BMS nunca vista |
-| 10 | EXTIs só em borda de subida | Queda de `SAFETY_OK`/`BUS_CHARGED` nunca detectada |
-| 11 | `flag` do laço principal só era setado pelo TIM3 (iniciado apenas por EXTI) | Máquina de estados praticamente não rodava |
-| 12 | `check_errors()` sem `return` e declarada `static inline` no header | Comportamento indefinido |
-| 13 | `StdFiltersNbr = 0` no FDCAN e ID de RX igual ao próprio ID de erro (0x321) | Nenhum quadro recebido |
-| 14 | `DEBUG_MODE` retornava antes de transmitir | Nada saía no CAN em Debug |
-| 15 | `RUNNING` → erro não acionava `UC_FAULT` | Shutdown não abria |
-| 16 | TIM2 com período de 100 s (comentário dizia 10 s) | Pré-carga com tempo errado (agora por software) |
-| 17 | `#include` fora de bloco `USER CODE` em `stm32g4xx_it.c` | Seria apagado ao regenerar |
-
-Alterações de configuração feitas em `main.c`/`stm32g4xx_hal_msp.c` **e espelhadas no `PDPACD.ioc`**: ADC rank 2 → canal 2, `DMAContinuousRequests = ENABLE`, DMA circular, TIM6 `TRGO = Update`, FDCAN2 `StdFiltersNbr = 1` e `AutoRetransmission = ENABLE`.
+`DMAContinuousRequests = ENABLE`, DMA circular, TIM6 `TRGO = Update`, FDCAN2 `StdFiltersNbr = 1` e `AutoRetransmission = ENABLE`.
 
 ---
 
