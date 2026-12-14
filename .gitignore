@@ -1,0 +1,20 @@
+# Saídas de build (CMake e STM32CubeIDE)
+build/
+Debug/
+Release/
+*.o
+*.d
+*.su
+*.elf
+*.map
+*.list
+
+# Artefatos temporários do CubeMX/IDE
+mx.scratch
+.metadata/
+*.launch.bak
+
+# Testes de host
+tests/build/
+
+!.settings
