@@ -29,17 +29,30 @@ void App_Init(void);
 void App_Loop(void);
 
 /**
- * @brief Força o UC_FAULT para o nível de falha escrevendo direto no registrador.
- *        Seguro para uso em Error_Handler() e nos handlers de exceção
- *        (HardFault etc.), mesmo com interrupções desabilitadas.
+ * @brief Estado seguro para falhas fatais: força o UC_FAULT para o nível de
+ *        falha e acende os três LEDs de status (código "HAL error/exceção").
+ *        Escreve direto nos registradores: seguro em Error_Handler() e nos
+ *        handlers de exceção (HardFault etc.), mesmo sem interrupções.
  */
-static inline void App_ForceFaultOutput(void)
+static inline void App_FatalSafeState(void)
 {
 #if UC_FAULT_FAULT_LEVEL
     UC_FAULT_GPIO_Port->BSRR = (uint32_t)UC_FAULT_Pin;
 #else
     UC_FAULT_GPIO_Port->BRR = (uint32_t)UC_FAULT_Pin;
 #endif
+    STATUS_LED_1_GPIO_Port->BSRR = (uint32_t)STATUS_LED_1_Pin;
+    STATUS_LED_2_GPIO_Port->BSRR = (uint32_t)STATUS_LED_2_Pin;
+    STATUS_LED_3_GPIO_Port->BSRR = (uint32_t)STATUS_LED_3_Pin;
 }
+
+/**
+ * @brief Tratamento do HAL error, chamado por Error_Handler() com as
+ *        interrupções desligadas. Entra no estado seguro, loga a falha e passa
+ *        para CAN_HalErrorLoop(): aviso PDP_HAL_ERROR periódico e espera pelo
+ *        comando de reset remoto. Nunca retorna.
+ * @param caller_pc Endereço de quem chamou Error_Handler().
+ */
+void App_HalErrorHandler(uint32_t caller_pc) __attribute__((noreturn));
 
 #endif /* INC_APP_H_ */

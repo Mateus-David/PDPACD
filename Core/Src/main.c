@@ -545,8 +545,8 @@ static void MX_GPIO_Init(void)
 
   /*Configure GPIO pin : UC_FAULT_Pin */
   GPIO_InitStruct.Pin = UC_FAULT_Pin;
-  GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_OD;
-  GPIO_InitStruct.Pull = GPIO_PULLUP;
+  GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
+  GPIO_InitStruct.Pull = GPIO_NOPULL;
   GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
   HAL_GPIO_Init(UC_FAULT_GPIO_Port, &GPIO_InitStruct);
 
@@ -605,12 +605,11 @@ static void MX_GPIO_Init(void)
 void Error_Handler(void)
 {
   /* USER CODE BEGIN Error_Handler_Debug */
-  /* Falha de inicialização/HAL: abre o shutdown circuit e trava. */
-  App_ForceFaultOutput();
+  /* Falha de inicialização/HAL: abre o shutdown circuit, acende os LEDs,
+   * avisa via CAN (se já iniciado) e aguarda o comando de reset remoto.
+   * O endereço de retorno identifica quem chamou o Error_Handler(). */
   __disable_irq();
-  while (1)
-  {
-  }
+  App_HalErrorHandler((uint32_t)__builtin_return_address(0));
   /* USER CODE END Error_Handler_Debug */
 }
 #ifdef USE_FULL_ASSERT

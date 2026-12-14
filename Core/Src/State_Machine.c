@@ -13,8 +13,8 @@
  * Plausibilidade (seção 4 da especificação), com AUX já convertido para
  * "contatora fechada" em Inputs.c:
  *   - AIR- deve estar fechada  <=>  SAFETY_OK == 1
- *   - AIR+ deve estar fechada  <=>  SAFETY_OK && BUS_CHARGED  (ver
- *     PLAUS_AIRP_REQUIRES_SAFETY em app_config.h)
+ *   - AIR+ deve estar fechada  <=>  SAFETY_OK && BUS_CHARGED  (a bobina da
+ *     AIR+ é alimentada pelo shutdown circuit)
  *   Uma divergência só vira erro se persistir por PLAUS_DELAY_MS, o que cobre o
  *   tempo mecânico das contatoras após mudanças em SAFETY_OK/BUS_CHARGED.
  ******************************************************************************
@@ -110,11 +110,7 @@ static uint16_t check_plausibility(const Inputs_t *in, uint32_t now_ms)
 {
     uint16_t errors = 0;
 
-#if PLAUS_AIRP_REQUIRES_SAFETY
     uint8_t airp_expected = (in->safety_ok && in->bus_charged) ? 1U : 0U;
-#else
-    uint8_t airp_expected = in->bus_charged ? 1U : 0U;
-#endif
 
     errors |= plaus_update(&s_plaus_minus, in->safety_ok, in->air_minus_closed,
                            now_ms, ERROR_PLAUS_AIR_MINUS);
@@ -128,8 +124,12 @@ static uint16_t check_plausibility(const Inputs_t *in, uint32_t now_ms)
 /* -------------------------------------------------------------------------- */
 
 /**
- * SETUP: espera SETUP_SETTLE_MS e executa as verificações iniciais.
+ * SETUP: espera SETUP_SETTLE_MS e executa as verificações iniciais, com o
+ * UC_FAULT em falha (shutdown aberto).
  *  - Falha em BAT_SENSING, DC_CONNECT, ADC ou AIR fechada -> ERROR.
+ *  - SAFETY_OK alto -> ERROR: a master switch está desligada no boot e o
+ *    UC_FAULT mantém o shutdown aberto, então SAFETY_OK alto indica que o
+ *    caminho do UC_FAULT não está abrindo o circuito.
  *  - BMS/IMD em falha NÃO levam a ERROR (nota da especificação): a placa
  *    permanece em SETUP aguardando o sinal limpar, já que o próprio
  *    shutdown circuit é aberto pelo BMS/IMD.
@@ -153,6 +153,9 @@ static State_t state_setup(const Inputs_t *in, uint32_t t_ms, uint16_t *errors)
     if (in->air_minus_closed || in->air_plus_closed) {
         *errors |= ERROR_BIT(ERROR_AIR_CLOSED_AT_SETUP);
     }
+    if (in->safety_ok) {
+        *errors |= ERROR_BIT(ERROR_SAFETY_OK_AT_SETUP);
+    }
 
     if (*errors) {
         return STATE_SETUP;  /* enter_fault() é chamado por SM_Run. */
@@ -167,10 +170,21 @@ static State_t state_setup(const Inputs_t *in, uint32_t t_ms, uint16_t *errors)
     return STATE_SAFETY_OFF;
 }
 
-/** SAFETY_OFF: aguarda o fechamento do shutdown circuit (SAFETY_OK). */
-static State_t state_safety_off(const Inputs_t *in)
+/**
+ * SAFETY_OFF: aguarda o fechamento do shutdown circuit (SAFETY_OK).
+ *  - SAFETY_OK alto                                  -> PRECHARGE
+ *  - HV_ON ainda alto DISCHARGE_TIMEOUT_MS após a
+ *    entrada no estado (inversor não descarregou)    -> ERROR (ERROR_DISCHARGE_TIMEOUT)
+ */
+static State_t state_safety_off(const Inputs_t *in, uint32_t t_ms, uint16_t *errors)
 {
-    return in->safety_ok ? STATE_PRECHARGE : STATE_SAFETY_OFF;
+    if (in->safety_ok) {
+        return STATE_PRECHARGE;
+    }
+    if (in->hv_on && t_ms >= DISCHARGE_TIMEOUT_MS) {
+        *errors |= ERROR_BIT(ERROR_DISCHARGE_TIMEOUT);
+    }
+    return STATE_SAFETY_OFF;
 }
 
 /**
@@ -259,7 +273,7 @@ State_t SM_Run(const Inputs_t *in, uint32_t now_ms)
 
     switch (s_state) {
     case STATE_SETUP:      next = state_setup(in, t_ms, &errors);     break;
-    case STATE_SAFETY_OFF: next = state_safety_off(in);               break;
+    case STATE_SAFETY_OFF: next = state_safety_off(in, t_ms, &errors); break;
     case STATE_PRECHARGE:  next = state_precharge(in, t_ms, &errors); break;
     case STATE_RUNNING:    next = state_running(in);                  break;
     default:
@@ -300,7 +314,15 @@ uint32_t SM_GetTimeInState(uint32_t now_ms)
 
 uint8_t SM_IsFaultOutputActive(void)
 {
-    return (s_state == STATE_ERROR) ? 1U : 0U;
+    /* SETUP: shutdown aberto até as verificações iniciais passarem. */
+    return (s_state == STATE_ERROR || s_state == STATE_SETUP) ? 1U : 0U;
+}
+
+uint8_t SM_IsRemoteResetAllowed(void)
+{
+    /* Nunca com alta tensão sendo aplicada ao inversor (PRECHARGE/RUNNING). */
+    return (s_state == STATE_ERROR || s_state == STATE_SAFETY_OFF ||
+            s_state == STATE_SETUP) ? 1U : 0U;
 }
 
 const char *SM_StateName(State_t state)
@@ -329,6 +351,8 @@ const char *SM_ErrorName(ErrorCode_t code)
         [ERROR_CAN_SHUTDOWN]        = "CAN_SHUTDOWN",
         [ERROR_ADC_NOT_READY]       = "ADC_NOT_READY",
         [ERROR_INTERNAL]            = "INTERNAL",
+        [ERROR_SAFETY_OK_AT_SETUP]  = "SAFETY_OK_AT_SETUP",
+        [ERROR_DISCHARGE_TIMEOUT]   = "DISCHARGE_TIMEOUT",
     };
     return (code < ERROR_COUNT) ? names[code] : "UNKNOWN";
 }

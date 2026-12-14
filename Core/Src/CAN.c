@@ -39,6 +39,9 @@ static volatile uint8_t s_rx_tail;
 
 static volatile uint8_t s_periodic_due;     /* Marcado pelo TIM7.          */
 static uint8_t          s_shutdown_received;
+static uint8_t          s_reset_pending;     /* Reset remoto aceito.        */
+static uint32_t         s_reset_accepted_ms;
+static uint8_t          s_reset_rejected;    /* Último pedido foi negado.   */
 static uint32_t         s_last_busoff_try_ms;
 static CanStats_t       s_stats;
 
@@ -107,23 +110,30 @@ static uint8_t tx_enqueue(uint32_t id, const uint8_t *data, uint8_t len)
     return 1;
 }
 
+/** Monta o header de TX de um quadro CAN clássico com ID padrão. */
+static FDCAN_TxHeaderTypeDef make_tx_header(uint32_t id, uint8_t len)
+{
+    FDCAN_TxHeaderTypeDef h = {
+        .Identifier          = id,
+        .IdType              = FDCAN_STANDARD_ID,
+        .TxFrameType         = FDCAN_DATA_FRAME,
+        .DataLength          = bytes_to_dlc(len),
+        .ErrorStateIndicator = FDCAN_ESI_ACTIVE,
+        .BitRateSwitch       = FDCAN_BRS_OFF,
+        .FDFormat            = FDCAN_CLASSIC_CAN,
+        .TxEventFifoControl  = FDCAN_NO_TX_EVENTS,
+        .MessageMarker       = 0,
+    };
+    return h;
+}
+
 /** Move quadros da fila em software para o FIFO de hardware enquanto houver espaço. */
 static void tx_flush(void)
 {
     while (s_tx_tail != s_tx_head &&
            HAL_FDCAN_GetTxFifoFreeLevel(CAN_HANDLE) > 0U) {
         CanFrame_t *f = &s_tx_queue[s_tx_tail];
-        FDCAN_TxHeaderTypeDef h = {
-            .Identifier          = f->id,
-            .IdType              = FDCAN_STANDARD_ID,
-            .TxFrameType         = FDCAN_DATA_FRAME,
-            .DataLength          = bytes_to_dlc(f->len),
-            .ErrorStateIndicator = FDCAN_ESI_ACTIVE,
-            .BitRateSwitch       = FDCAN_BRS_OFF,
-            .FDFormat            = FDCAN_CLASSIC_CAN,
-            .TxEventFifoControl  = FDCAN_NO_TX_EVENTS,
-            .MessageMarker       = 0,
-        };
+        FDCAN_TxHeaderTypeDef h = make_tx_header(f->id, f->len);
 
         if (HAL_FDCAN_AddMessageToTxFifoQ(CAN_HANDLE, &h, f->data) != HAL_OK) {
             break;  /* Tenta de novo na próxima chamada. */
@@ -139,7 +149,7 @@ static void tx_flush(void)
 /* -------------------------------------------------------------------------- */
 
 /** Interpreta um quadro recebido (contexto do laço principal). */
-static void rx_handle(const CanFrame_t *f)
+static void rx_handle(const CanFrame_t *f, uint32_t now_ms)
 {
     Debug_LogCanFrame(DBG_CAN_RX, f->id, f->data, f->len);
 
@@ -154,9 +164,24 @@ static void rx_handle(const CanFrame_t *f)
         }
         break;
 
-    /* TODO: adicionar aqui outros comandos (ex.: pedido de reset remoto,
-     *       requisição de mensagens sob demanda). Lembrar de liberar o ID no
-     *       filtro em CAN_Init(). */
+    case CAN_ID_RESET_CMD:
+        if (f->len >= 1U && f->data[0] == CAN_RESET_KEY && !s_reset_pending) {
+            if (SM_IsRemoteResetAllowed()) {
+                DBG_LOG("CAN: comando de RESET aceito (estado %s)",
+                        SM_StateName(SM_GetState()));
+                s_reset_pending     = 1;
+                s_reset_accepted_ms = now_ms;
+            } else {
+                DBG_LOG("CAN: comando de RESET REJEITADO em %s",
+                        SM_StateName(SM_GetState()));
+                s_reset_rejected = 1;
+                s_stats.reset_rejected++;
+            }
+        }
+        break;
+
+    /* Novos comandos: adicionar um case aqui e liberar o ID no filtro em
+     * CAN_Init() (hoje o filtro 0 aceita exatamente 0x010 e 0x011). */
 
     default:
         break;
@@ -164,10 +189,10 @@ static void rx_handle(const CanFrame_t *f)
 }
 
 /** Esvazia a fila de RX. */
-static void rx_process(void)
+static void rx_process(uint32_t now_ms)
 {
     while (s_rx_tail != s_rx_head) {
-        rx_handle(&s_rx_queue[s_rx_tail]);
+        rx_handle(&s_rx_queue[s_rx_tail], now_ms);
         s_rx_tail = (uint8_t)((s_rx_tail + 1U) & (CAN_RX_QUEUE_LEN - 1U));
     }
 }
@@ -263,7 +288,8 @@ uint8_t CAN_SendState(uint32_t now_ms)
     d[1] = (uint8_t)SM_GetPreviousState();
     put_u16_le(&d[2], (t100 > 0xFFFFU) ? 0xFFFFU : (uint16_t)t100);
     d[4] = (uint8_t)((SM_IsWaitingBmsImd()     ? 0x01U : 0U) |
-                     (SM_IsFaultOutputActive() ? 0x02U : 0U));
+                     (SM_IsFaultOutputActive() ? 0x02U : 0U) |
+                     (s_reset_rejected         ? 0x04U : 0U));
     return tx_enqueue(CAN_ID_PDP_STATE, d, sizeof(d));
 }
 
@@ -321,14 +347,14 @@ void CAN_Init(void)
 {
     FDCAN_FilterTypeDef f = {0};
 
-    /* Filtro 0: aceita apenas o comando de shutdown (ID exato) no RX FIFO0.
-     * Requer StdFiltersNbr >= 1 na configuração do FDCAN2 (.ioc). */
+    /* Filtro 0 (dual): aceita exatamente os IDs de shutdown e de reset no
+     * RX FIFO0. Requer StdFiltersNbr >= 1 na configuração do FDCAN2 (.ioc). */
     f.IdType       = FDCAN_STANDARD_ID;
     f.FilterIndex  = 0;
-    f.FilterType   = FDCAN_FILTER_MASK;
+    f.FilterType   = FDCAN_FILTER_DUAL;
     f.FilterConfig = FDCAN_FILTER_TO_RXFIFO0;
     f.FilterID1    = CAN_ID_SHUTDOWN_CMD;
-    f.FilterID2    = 0x7FFU;               /* Máscara: todos os bits comparados. */
+    f.FilterID2    = CAN_ID_RESET_CMD;
     if (HAL_FDCAN_ConfigFilter(CAN_HANDLE, &f) != HAL_OK) {
         Error_Handler();
     }
@@ -350,7 +376,7 @@ void CAN_Init(void)
 
 void CAN_Process(uint32_t now_ms)
 {
-    rx_process();
+    rx_process(now_ms);
 
     if (s_periodic_due) {
         s_periodic_due = 0;
@@ -359,6 +385,17 @@ void CAN_Process(uint32_t now_ms)
 
     busoff_recover(now_ms);
     tx_flush();
+
+    /* Reset remoto: espera as mensagens pendentes saírem (ou o tempo
+     * limite) e reinicia. Após o reset o UC_FAULT volta a falha pelo
+     * pull-down externo e a placa passa de novo pelo SETUP. */
+    if (s_reset_pending) {
+        uint8_t tx_empty = (s_tx_tail == s_tx_head) &&
+                           (HAL_FDCAN_GetTxFifoFreeLevel(CAN_HANDLE) >= 3U);
+        if (tx_empty || (uint32_t)(now_ms - s_reset_accepted_ms) >= CAN_RESET_FLUSH_MS) {
+            NVIC_SystemReset();
+        }
+    }
 }
 
 void CAN_OnPeriodicTick(void)
@@ -374,4 +411,65 @@ uint8_t CAN_IsShutdownReceived(void)
 const CanStats_t *CAN_GetStats(void)
 {
     return &s_stats;
+}
+
+/* -------------------------------------------------------------------------- */
+/*  HAL error                                                                 */
+/* -------------------------------------------------------------------------- */
+
+void CAN_HalErrorLoop(uint32_t caller_pc, uint8_t state)
+{
+    /* Só dá para usar o CAN se ele chegou a ser iniciado. */
+    uint8_t can_running = (CAN_HANDLE->State == HAL_FDCAN_STATE_BUSY) ? 1U : 0U;
+
+    /* Interrupções desligadas: o SysTick parou, então a base de tempo é o
+     * contador de ciclos do núcleo (DWT->CYCCNT). */
+    CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
+    DWT->CTRL        |= DWT_CTRL_CYCCNTENA_Msk;
+
+    const uint32_t period = (SystemCoreClock / 1000U) * CAN_HAL_ERROR_PERIOD_MS;
+    uint32_t last  = DWT->CYCCNT - period;   /* Primeiro envio imediato. */
+    uint8_t  count = 0;
+
+    for (;;) {
+        if (!can_running) {
+            continue;   /* Sem CAN: só resta o reset físico. */
+        }
+
+        if ((uint32_t)(DWT->CYCCNT - last) >= period) {
+            last = DWT->CYCCNT;
+
+            /* Recupera de bus-off, se for o caso. */
+            FDCAN_ProtocolStatusTypeDef ps;
+            if (HAL_FDCAN_GetProtocolStatus(CAN_HANDLE, &ps) == HAL_OK && ps.BusOff) {
+                CLEAR_BIT(CAN_HANDLE->Instance->CCCR, FDCAN_CCCR_INIT);
+            }
+
+            uint8_t d[CAN_LEN_PDP_HAL_ERROR];
+            d[0] = (uint8_t)(caller_pc);
+            d[1] = (uint8_t)(caller_pc >> 8);
+            d[2] = (uint8_t)(caller_pc >> 16);
+            d[3] = (uint8_t)(caller_pc >> 24);
+            d[4] = state;
+            d[5] = count++;
+
+            if (HAL_FDCAN_GetTxFifoFreeLevel(CAN_HANDLE) > 0U) {
+                FDCAN_TxHeaderTypeDef h = make_tx_header(CAN_ID_PDP_HAL_ERROR, sizeof(d));
+                (void)HAL_FDCAN_AddMessageToTxFifoQ(CAN_HANDLE, &h, d);
+            }
+        }
+
+        /* Polling do RX FIFO0 (o filtro já só deixa passar shutdown e reset). */
+        while (HAL_FDCAN_GetRxFifoFillLevel(CAN_HANDLE, FDCAN_RX_FIFO0) > 0U) {
+            FDCAN_RxHeaderTypeDef h;
+            uint8_t data[64];
+            if (HAL_FDCAN_GetRxMessage(CAN_HANDLE, FDCAN_RX_FIFO0, &h, data) != HAL_OK) {
+                break;
+            }
+            if (h.Identifier == CAN_ID_RESET_CMD &&
+                dlc_to_bytes(h.DataLength) >= 1U && data[0] == CAN_RESET_KEY) {
+                NVIC_SystemReset();
+            }
+        }
+    }
 }

@@ -122,10 +122,13 @@ static void test_happy_path(void)
     puts("caminho normal: SETUP -> SAFETY_OFF -> PRECHARGE -> RUNNING");
     reset_world(1000);
 
+    CHECK(SM_IsFaultOutputActive(), "UC_FAULT deveria estar em falha no SETUP");
     run_ms(SETUP_SETTLE_MS - 5);
     CHECK_STATE(STATE_SETUP);
+    CHECK(SM_IsFaultOutputActive(), "UC_FAULT deveria estar em falha no SETUP");
     run_ms(10);
     CHECK_STATE(STATE_SAFETY_OFF);
+    CHECK(!SM_IsFaultOutputActive(), "UC_FAULT deveria sair de falha apos o SETUP");
 
     g_in.safety_ok = 1;
     run_ms(1);
@@ -169,6 +172,13 @@ static void test_setup_failures(void)
     run_ms(SETUP_SETTLE_MS + 1);
     CHECK_STATE(STATE_ERROR);
     CHECK_ERROR(ERROR_AIR_CLOSED_AT_SETUP);
+
+    puts("setup: SAFETY_OK alto com UC_FAULT em falha -> ERROR");
+    reset_world(0);
+    g_in.safety_ok = 1;
+    run_ms(SETUP_SETTLE_MS + 1);
+    CHECK_STATE(STATE_ERROR);
+    CHECK_ERROR(ERROR_SAFETY_OK_AT_SETUP);
 
     puts("setup: ADC sem amostras -> ERROR");
     reset_world(0);
@@ -317,6 +327,66 @@ static void test_running_exits(void)
     CHECK(SM_GetErrorMask() == 0, "nenhum erro esperado, mask=0x%04X", SM_GetErrorMask());
 }
 
+static void test_discharge(void)
+{
+    puts("descarga: HV_ON cai antes de DISCHARGE_TIMEOUT_MS -> sem erro");
+    reset_world(0);
+    g_in.hv_on = 1;
+    go_to_running();
+    g_in.safety_ok = 0;
+    g_in.bus_charged = 0;
+    run_ms(DISCHARGE_TIMEOUT_MS - 10);
+    CHECK_STATE(STATE_SAFETY_OFF);
+    g_in.hv_on = 0;
+    run_ms(5000);
+    CHECK_STATE(STATE_SAFETY_OFF);
+    CHECK(SM_GetErrorMask() == 0, "nenhum erro esperado, mask=0x%04X", SM_GetErrorMask());
+
+    puts("descarga: HV_ON alto por mais de DISCHARGE_TIMEOUT_MS -> ERROR");
+    reset_world(0);
+    g_in.hv_on = 1;
+    go_to_running();
+    g_in.safety_ok = 0;
+    g_in.bus_charged = 0;
+    run_ms(DISCHARGE_TIMEOUT_MS - 1);
+    CHECK_STATE(STATE_SAFETY_OFF);
+    run_ms(2);
+    CHECK_STATE(STATE_ERROR);
+    CHECK_ERROR(ERROR_DISCHARGE_TIMEOUT);
+    CHECK(SM_GetFaultState() == STATE_SAFETY_OFF, "falha deveria ser em SAFETY_OFF");
+
+    puts("descarga: HV residual logo apos o boot tambem e verificada");
+    reset_world(0);
+    g_in.hv_on = 1;
+    run_ms(SETUP_SETTLE_MS + 1);
+    CHECK_STATE(STATE_SAFETY_OFF);
+    run_ms(DISCHARGE_TIMEOUT_MS + 1);
+    CHECK_STATE(STATE_ERROR);
+    CHECK_ERROR(ERROR_DISCHARGE_TIMEOUT);
+}
+
+static void test_remote_reset_rules(void)
+{
+    puts("reset remoto: aceito em SETUP/SAFETY_OFF/ERROR, negado em PRECHARGE/RUNNING");
+    reset_world(0);
+    CHECK(SM_IsRemoteResetAllowed(), "SETUP deveria aceitar reset");
+    run_ms(SETUP_SETTLE_MS + 1);
+    CHECK(SM_IsRemoteResetAllowed(), "SAFETY_OFF deveria aceitar reset");
+    g_in.safety_ok = 1;
+    run_ms(10);
+    CHECK_STATE(STATE_PRECHARGE);
+    CHECK(!SM_IsRemoteResetAllowed(), "PRECHARGE deveria negar reset");
+    g_in.dc_bus_ref = 180;
+    g_in.bus_charged = 1;
+    run_ms(50);
+    CHECK_STATE(STATE_RUNNING);
+    CHECK(!SM_IsRemoteResetAllowed(), "RUNNING deveria negar reset");
+    SM_RequestFault(ERROR_CAN_SHUTDOWN);
+    run_ms(1);
+    CHECK_STATE(STATE_ERROR);
+    CHECK(SM_IsRemoteResetAllowed(), "ERROR deveria aceitar reset");
+}
+
 static void test_can_shutdown_latched(void)
 {
     puts("CAN shutdown em RUNNING -> ERROR travado");
@@ -363,6 +433,8 @@ int main(void)
     test_plausibility_air_plus_welded();
     test_shutdown_with_charged_bus();
     test_running_exits();
+    test_discharge();
+    test_remote_reset_rules();
     test_can_shutdown_latched();
     test_tick_overflow();
 

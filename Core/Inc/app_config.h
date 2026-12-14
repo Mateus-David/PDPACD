@@ -105,6 +105,15 @@
 /** Percentual mínimo de DC_BUS_REF/BAT_SENSING na verificação de PRECHARGE_CHECK_MS. */
 #define PRECHARGE_MIN_PERCENT       50U
 
+/**
+ * Falha de descarga: tempo máximo, contado a partir da entrada em SAFETY_OFF,
+ * para HV_ON cair (inversor abaixo de 60 V). Se HV_ON continuar alto depois
+ * disso -> ERROR_DISCHARGE_TIMEOUT. 5 s segue o limite usual do regulamento
+ * (descarga abaixo de 60 V em até 5 s após a abertura das AIRs).
+ * TODO: confirmar com o regulamento vigente e com o tempo real do circuito.
+ */
+#define DISCHARGE_TIMEOUT_MS        5000U
+
 /* ========================================================================== */
 /*  Plausibilidade das contatoras (AIRs)                                      */
 /* ========================================================================== */
@@ -117,34 +126,32 @@
  */
 #define PLAUS_DELAY_MS              100U
 
-/**
- * Regra esperada para a AIR+:
- *   1 = AIR+ fechada  <=>  SAFETY_OK && BUS_CHARGED   (padrão)
- *   0 = AIR+ fechada  <=>  BUS_CHARGED                (texto literal da especificação)
- *
- * O padrão considera que a bobina da AIR+ é alimentada pelo shutdown circuit:
- * quando o shutdown abre com o barramento ainda carregado, BUS_CHARGED continua
- * alto por alguns instantes, mas a AIR+ abre. A regra literal acusaria um falso
- * erro de plausibilidade nesse caso. (Mesma lógica do código original no TIM3.)
+/*
+ * Regras de plausibilidade (confirmadas com a equipe):
+ *   AIR- fechada  <=>  SAFETY_OK
+ *   AIR+ fechada  <=>  SAFETY_OK && BUS_CHARGED
+ * A bobina da AIR+ é alimentada pelo shutdown circuit, então a AIR+ abre quando
+ * o shutdown abre, mesmo com BUS_CHARGED ainda alto (barramento descarregando).
  */
-#define PLAUS_AIRP_REQUIRES_SAFETY  1
 
 /* ========================================================================== */
 /*  Saída UC_FAULT                                                            */
 /* ========================================================================== */
 
 /**
- * Nível elétrico do pino UC_FAULT (PA7, open-drain com pull-up) que ABRE o
- * shutdown circuit (falha).
+ * Nível elétrico do pino UC_FAULT (PA7) que ABRE o shutdown circuit (falha).
  *
- * ATENÇÃO - ponto a confirmar com o hardware: a especificação é contraditória.
- *   - Tabela de pinout: "Alto = Falha"            -> UC_FAULT_FAULT_LEVEL = 1
- *   - Máquina de estados: "Erro: UC_FAULT = 0"    -> UC_FAULT_FAULT_LEVEL = 0
- * O padrão segue a tabela de pinout e o código original (SET em falha), que
- * também é o caso fail-safe: com o MCU em reset o pino fica em alta impedância
- * e o pull-up leva a linha para nível alto (falha).
+ * Confirmado com o hardware: UC_FAULT BAIXO = falha, ALTO = sem falha.
+ * A placa tem um pull-down externo nesse pino, então durante o reset (pino em
+ * alta impedância) e logo após energizar a saída já está em falha. O firmware
+ * mantém a falha durante o SETUP e só leva o pino para ALTO depois que as
+ * verificações iniciais passam. O rearme do circuito de falta (latch) é manual,
+ * feito no hardware, sem ligação com o código.
+ *
+ * O pino é configurado como push-pull SEM pull interno: em open-drain o nível
+ * alto dependeria do pull-up interno (~40 kOhm) brigando com o pull-down externo.
  */
-#define UC_FAULT_FAULT_LEVEL        1
+#define UC_FAULT_FAULT_LEVEL        0
 
 /* ========================================================================== */
 /*  CAN                                                                       */
@@ -159,11 +166,23 @@
 /** Tamanho da fila de recepção em software (quadros). Potência de 2. */
 #define CAN_RX_QUEUE_LEN            8U
 
+/**
+ * Reset remoto: depois de aceitar o comando, espera a fila de TX esvaziar
+ * (no máximo este tempo) antes de chamar NVIC_SystemReset().
+ */
+#define CAN_RESET_FLUSH_MS          20U
+
+/** Período de repetição da mensagem de aviso de HAL error (Error_Handler). */
+#define CAN_HAL_ERROR_PERIOD_MS     100U
+
 /* ========================================================================== */
-/*  LEDs de status (provisório - código de piscadas ainda a definir)          */
+/*  LEDs de status (código de piscadas: ver Leds.h)                           */
 /* ========================================================================== */
 
-#define LED_HEARTBEAT_MS            500U   /**< LED1 alterna a cada 500 ms (1 Hz). */
-#define LED_FAST_BLINK_MS           125U   /**< Piscada rápida (4 Hz).            */
+#define LED_HEARTBEAT_MS            500U   /**< LED1: alterna a cada 500 ms (1 Hz).        */
+#define LED_SLOW_BLINK_MS           500U   /**< Piscada lenta (1 Hz): HV presente.         */
+#define LED_FAST_BLINK_MS           125U   /**< Piscada rápida (4 Hz).                     */
+#define LED_CODE_PULSE_MS           250U   /**< Código de erro: duração de cada aceso/apagado. */
+#define LED_CODE_PAUSE_MS           1500U  /**< Código de erro: pausa entre repetições.    */
 
 #endif /* INC_APP_CONFIG_H_ */

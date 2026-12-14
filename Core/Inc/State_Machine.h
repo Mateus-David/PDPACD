@@ -6,12 +6,16 @@
  * Estados (ver docs/especificacao_firmware_pdp_2027.md, seção 2):
  *
  *   SETUP ──ok──> SAFETY_OFF ──SAFETY_OK──> PRECHARGE ──BUS_CHARGED──> RUNNING
- *     │               ^   ^                    │                         │
- *     │               │   └────SAFETY_OK=0─────┘                         │
+ *     │               ^   ^   │                │                         │
+ *     │               │   │   └─HV_ON > 5 s─┐  │                         │
+ *     │               │   └────SAFETY_OK=0──┼──┘                         │
  *     │               └──────SAFETY_OK=0 / BUS_CHARGED=0 / BMS / IMD─────┘
- *     │
- *     └─falha──> ERROR  <── plausibilidade / shutdown via CAN / erro de pré-carga
- *                         (de qualquer estado; só sai com reset do MCU)
+ *     │                                     v
+ *     └─falha──> ERROR  <── plausibilidade / shutdown via CAN / pré-carga / descarga
+ *                         (de qualquer estado; só sai com reset do MCU, que
+ *                          também pode ser pedido via CAN)
+ *
+ * UC_FAULT fica em FALHA em SETUP e ERROR e sem falha nos demais estados.
  *
  * Este módulo é "puro": não acessa a HAL nem periféricos. Ele recebe o retrato
  * das entradas (Inputs_t) e o tempo atual e decide o próximo estado. As saídas
@@ -52,6 +56,8 @@ typedef enum {
     ERROR_CAN_SHUTDOWN        = 8,  /**< Recebida mensagem CAN de shutdown.              */
     ERROR_ADC_NOT_READY       = 9,  /**< Setup: ADC sem amostras após o tempo de espera. */
     ERROR_INTERNAL            = 10, /**< Estado inválido / falha interna do firmware.    */
+    ERROR_SAFETY_OK_AT_SETUP  = 11, /**< Setup: SAFETY_OK alto com UC_FAULT em falha.    */
+    ERROR_DISCHARGE_TIMEOUT   = 12, /**< SAFETY_OFF: HV_ON alto por > DISCHARGE_TIMEOUT. */
     ERROR_COUNT
 } ErrorCode_t;
 
@@ -96,6 +102,7 @@ ErrorCode_t SM_GetFirstError(void);       /**< Primeiro erro (causa raiz prováv
 State_t     SM_GetFaultState(void);       /**< Estado em que a falha ocorreu.        */
 uint8_t     SM_IsFaultOutputActive(void); /**< 1 = UC_FAULT deve abrir o shutdown.   */
 uint8_t     SM_IsWaitingBmsImd(void);     /**< 1 = Setup aguardando BMS/IMD limpar.  */
+uint8_t     SM_IsRemoteResetAllowed(void);/**< 1 = reset via CAN aceito no estado atual. */
 const AirPlaus_t *SM_GetPlausAirMinus(void);
 const AirPlaus_t *SM_GetPlausAirPlus(void);
 

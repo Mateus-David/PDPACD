@@ -97,6 +97,14 @@ void App_Loop(void)
     CAN_Process(now);
 }
 
+void App_HalErrorHandler(uint32_t caller_pc)
+{
+    App_FatalSafeState();
+    DBG_LOG("HAL ERROR: Error_Handler() chamado de 0x%08lX (estado %s)",
+            (unsigned long)caller_pc, SM_StateName(SM_GetState()));
+    CAN_HalErrorLoop(caller_pc, (uint8_t)SM_GetState());
+}
+
 /**
  * @brief Callback único da HAL para "period elapsed" de todos os timers.
  *        TIM7 (10 Hz) agenda as mensagens CAN periódicas.
